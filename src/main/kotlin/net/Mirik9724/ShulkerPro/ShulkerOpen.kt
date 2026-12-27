@@ -225,7 +225,10 @@ class ShulkerOpen(private var pluginInstance: JavaPlugin) : Listener {
 
         if (event.inventory != openedShulker.inventory) return
         openedShulkers.remove(player.uniqueId)
+        saveContents(player, openedShulker)
+    }
 
+    private fun saveContents(player: Player, openedShulker: OpenedShulker) {
         val shulkerItem = if (openedShulker.offHand) {
             player.inventory.itemInOffHand
         } else {
@@ -237,16 +240,21 @@ class ShulkerOpen(private var pluginInstance: JavaPlugin) : Listener {
         val meta = shulkerItem.itemMeta as? BlockStateMeta ?: return
         val shulkerState = meta.blockState as? ShulkerBox ?: return
 
-        shulkerState.inventory.contents = event.inventory.contents.map { it?.clone() }.toTypedArray()
+        shulkerState.inventory.contents = openedShulker.inventory.contents.map { it?.clone() }.toTypedArray()
         meta.blockState = shulkerState
         shulkerItem.itemMeta = meta
     }
 
     fun clearOpenedShulkers() {
-        openedShulkers.keys.toList().forEach { uuid ->
-            Bukkit.getPlayer(uuid)?.closeInventory()
+        for (uuid in openedShulkers.keys.toList()) {
+            val openedShulker = openedShulkers.remove(uuid) ?: continue
+            val player = Bukkit.getPlayer(uuid) ?: continue
+            if (player.openInventory.topInventory != openedShulker.inventory) continue
+
+            // В onDisable Bukkit уже не вызывает наш обработчик InventoryCloseEvent.
+            saveContents(player, openedShulker)
+            player.closeInventory()
         }
-        openedShulkers.clear()
     }
 
     @EventHandler
