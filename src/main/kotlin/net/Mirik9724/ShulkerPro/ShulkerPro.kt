@@ -14,9 +14,6 @@ class ShulkerPro : JavaPlugin() {
     private lateinit var shulkerOpen: ShulkerOpen
 
     override fun onEnable() {
-        shulkerOpen = ShulkerOpen(this)
-        server.pluginManager.registerEvents(shulkerOpen, this)
-
         tryCreatePath(File("plugins/ShulkerPro"))
 
         copyFileFromJar("config.yml", "plugins/ShulkerPro", this.javaClass.classLoader)
@@ -24,20 +21,31 @@ class ShulkerPro : JavaPlugin() {
 
         conf = loadYmlFile("plugins/ShulkerPro/config.yml")
 
+        shulkerOpen = ShulkerOpen(this)
+        server.pluginManager.registerEvents(shulkerOpen, this)
+
         if(conf["useMetrics"] == "true") {
             Metrics(this, 28845)
         }
         if(conf["checkUpdates"] == "true") {
-            if(isAvailableNewVersion("https://raw.githubusercontent.com/Mirik9724/ShulkerPro/refs/heads/master/V", this.description.version)){
-                logger.info {"New version available"}
-            }
+            server.scheduler.runTaskAsynchronously(this, Runnable {
+                try {
+                    if(isAvailableNewVersion("https://raw.githubusercontent.com/Mirik9724/ShulkerPro/refs/heads/master/V", this.description.version)){
+                        logger.info {"New version available"}
+                    }
+                } catch (e: Exception) {
+                    logger.warning("Failed to check for updates: ${e.message}")
+                }
+            })
         }
 
         logger.info("Plugin ON")
     }
 
     override fun onDisable() {
-        shulkerOpen.clearOpenedShulkers()
+        if (::shulkerOpen.isInitialized) {
+            shulkerOpen.clearOpenedShulkers()
+        }
         logger.info("Plugin OFF")
     }
 }

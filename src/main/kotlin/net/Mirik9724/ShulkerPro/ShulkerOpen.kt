@@ -18,11 +18,13 @@ import org.bukkit.plugin.java.JavaPlugin
 import java.util.*
 
 class ShulkerOpen(private var pluginInstance: JavaPlugin) : Listener {
-    private val openedShulkers: MutableMap<UUID, OpenedShulker> = HashMap()
+    private val openedShulkers: MutableMap<UUID, OpenedShulker> = java.util.concurrent.ConcurrentHashMap()
 
     @EventHandler
     fun onPlayerInteract(event: PlayerInteractEvent) {
+        if (event.useItemInHand() == org.bukkit.event.Event.Result.DENY) return
         val player = event.player
+        if (openedShulkers.containsKey(player.uniqueId)) return
         val item = event.item ?: return
 
         if (!player.isSneaking) return
@@ -52,8 +54,16 @@ class ShulkerOpen(private var pluginInstance: JavaPlugin) : Listener {
         val inv = Bukkit.createInventory(null, size, title)
         inv.contents = shulkerState.inventory.contents
 
-        val offHand = item == player.inventory.itemInOffHand
-        openedShulkers[player.uniqueId] = OpenedShulker(item, offHand)
+        val offHand = event.hand == org.bukkit.inventory.EquipmentSlot.OFF_HAND
+        val slot = if (offHand) -1 else player.inventory.heldItemSlot
+
+        openedShulkers[player.uniqueId] = OpenedShulker(
+            original = item.clone(),
+            offHand = offHand,
+            slot = slot,
+            inventory = inv
+        )
+
 
         player.openInventory(inv)
     }
@@ -87,70 +97,188 @@ class ShulkerOpen(private var pluginInstance: JavaPlugin) : Listener {
         val player = event.whoClicked as? Player ?: return
         val opened = openedShulkers[player.uniqueId] ?: return
 
+        val topInv = event.view.topInventory
+        val clickedInv = event.clickedInventory
         val cursor = event.cursor
         val current = event.currentItem
 
-        if ((cursor?.isSimilar(opened.original) == true) || (current?.isSimilar(opened.original) == true)) {
+        // Намертво блокируем слот, из которого открыт шалкер (даже если в инвентаре есть дубликаты)
+        if (clickedInv == player.inventory) {
+            if (!opened.offHand && event.slot == opened.slot) {
+                event.isCancelled = true
+                return
+            }
+            if (opened.offHand && event.slot == 40) {
+                event.isCancelled = true
+                return
+            }
+        }
+        if (event.click == ClickType.NUMBER_KEY && !opened.offHand && event.hotbarButton == opened.slot) {
+            event.isCancelled = true
+            return
+        }
+        if (event.click == ClickType.SWAP_OFFHAND && opened.offHand) {
+            event.isCancelled = true
+            return
+        }
+        if (cursor?.isSimilar(opened.original) == true || current?.isSimilar(opened.original) == true) {
             event.isCancelled = true
             return
         }
 
-
-        if (conf["shulkerInShulker"] == "true") {
-        }
-        else{
-            val clickedInv = event.clickedInventory ?: return
-            val topInv = event.view.topInventory
-
-            if (clickedInv == topInv) {
-                if (isShulker(cursor)) {
-                    event.isCancelled = true
-                    return
-                }
+        // Защита от вложенных шалкеров
+        if (conf["shulkerInShulker"]?.toBoolean() != true) {
+            if (clickedInv == topInv && isShulker(cursor)) {
+                event.isCancelled = true
+                return
             }
-
-            if (clickedInv != topInv && event.isShiftClick) {
-                if (isShulker(current)) {
-                    event.isCancelled = true
-                    return
-                }
+            if (clickedInv != topInv && event.isShiftClick && isShulker(current)) {
+                event.isCancelled = true
+                return
             }
-
-            if (event.click == ClickType.NUMBER_KEY && clickedInv == topInv) {
+            if (event.click == ClickType.NUMBER_KEY && clickedInv == topInv && event.hotbarButton in 0..8) {
                 val hotbarItem = player.inventory.getItem(event.hotbarButton)
                 if (isShulker(hotbarItem)) {
                     event.isCancelled = true
                     return
                 }
             }
+            if (event.click == ClickType.SWAP_OFFHAND && clickedInv == topInv) {
+                if (isShulker(player.inventory.itemInOffHand)) {
+                    event.isCancelled = true
+                    return
+                }
+            }
         }
     }
+
+//    @EventHandler
+//    fun onInventoryClick(event: InventoryClickEvent) {
+//        val player = event.whoClicked as? Player ?: return
+//        val opened = openedShulkers[player.uniqueId] ?: return
+//
+//        val cursor = event.cursor
+//        val current = event.currentItem
+//
+//        if ((cursor?.isSimilar(opened.original) == true) || (current?.isSimilar(opened.original) == true)) {
+//            event.isCancelled = true
+//            return
+//        }
+//
+//
+//        if (conf["shulkerInShulker"] == "true") {
+//        }
+//        else{
+//            val clickedInv = event.clickedInventory ?: return
+//            val topInv = event.view.topInventory
+//
+//            if (clickedInv == topInv) {
+//                if (isShulker(cursor)) {
+//                    event.isCancelled = true
+//                    return
+//                }
+//            }
+//
+//            if (clickedInv != topInv && event.isShiftClick) {
+//                if (isShulker(current)) {
+//                    event.isCancelled = true
+//                    return
+//                }
+//            }
+//
+//            if (event.click == ClickType.NUMBER_KEY && clickedInv == topInv) {
+//                val hotbarItem = player.inventory.getItem(event.hotbarButton)
+//                if (isShulker(hotbarItem)) {
+//                    event.isCancelled = true
+//                    return
+//                }
+//            }
+//        }
+//    }
+
+//    @EventHandler
+//    fun onInventoryClose(event: InventoryCloseEvent) {
+//        val player = event.player as? Player ?: return
+//
+//        val openedShulker = openedShulkers.remove(player.uniqueId) ?: return
+//
+//        val inventoryContents = player.inventory.contents
+//        val shulkerItem = inventoryContents.find { it != null && it.isSimilar(openedShulker.original) }
+//
+//        if (shulkerItem == null) {
+////            player.sendMessage("§cОшибка: Шалкер не найден в инвентаре. Изменения не сохранены!")
+//            return
+//        }
+//
+//        val meta = shulkerItem.itemMeta as? BlockStateMeta ?: return
+//        val shulkerState = meta.blockState as? ShulkerBox ?: return
+//
+//        shulkerState.inventory.contents = event.inventory.contents
+//        meta.blockState = shulkerState
+//        shulkerItem.itemMeta = meta
+//    }
 
     @EventHandler
     fun onInventoryClose(event: InventoryCloseEvent) {
         val player = event.player as? Player ?: return
+        val openedShulker = openedShulkers[player.uniqueId] ?: return
 
-        val openedShulker = openedShulkers.remove(player.uniqueId) ?: return
+        if (event.inventory != openedShulker.inventory) return
+        openedShulkers.remove(player.uniqueId)
 
-        val inventoryContents = player.inventory.contents
-        val shulkerItem = inventoryContents.find { it != null && it.isSimilar(openedShulker.original) }
-
-        if (shulkerItem == null) {
-//            player.sendMessage("§cОшибка: Шалкер не найден в инвентаре. Изменения не сохранены!")
-            return
+        val shulkerItem = if (openedShulker.offHand) {
+            player.inventory.itemInOffHand
+        } else {
+            player.inventory.getItem(openedShulker.slot)
         }
+
+        if (shulkerItem == null || !shulkerItem.isSimilar(openedShulker.original)) return
 
         val meta = shulkerItem.itemMeta as? BlockStateMeta ?: return
         val shulkerState = meta.blockState as? ShulkerBox ?: return
 
-        shulkerState.inventory.contents = event.inventory.contents
+        shulkerState.inventory.contents = event.inventory.contents.map { it?.clone() }.toTypedArray()
         meta.blockState = shulkerState
         shulkerItem.itemMeta = meta
     }
 
     fun clearOpenedShulkers() {
+        openedShulkers.keys.toList().forEach { uuid ->
+            Bukkit.getPlayer(uuid)?.closeInventory()
+        }
         openedShulkers.clear()
     }
 
-    private data class OpenedShulker(val original: ItemStack, val offHand: Boolean)
+    @EventHandler
+    fun onInventoryDrag(event: org.bukkit.event.inventory.InventoryDragEvent) {
+        val player = event.whoClicked as? Player ?: return
+        val opened = openedShulkers[player.uniqueId] ?: return
+
+        if (event.oldCursor.isSimilar(opened.original)) {
+            event.isCancelled = true
+            return
+        }
+
+        if (conf["shulkerInShulker"]?.toBoolean() != true && isShulker(event.oldCursor)) {
+            val topSize = event.view.topInventory.size
+            if (event.rawSlots.any { it < topSize }) {
+                event.isCancelled = true
+            }
+        }
+    }
+
+    @EventHandler
+    fun onItemDrop(event: org.bukkit.event.player.PlayerDropItemEvent) {
+        val opened = openedShulkers[event.player.uniqueId] ?: return
+        if (event.itemDrop.itemStack.isSimilar(opened.original)) {
+            event.isCancelled = true
+        }
+    }
+
+    private data class OpenedShulker(
+        val original: ItemStack,      // клон предмета на момент открытия
+        val offHand: Boolean,         // открыт из offhand?
+        val slot: Int,                // слот в инвентаре (или -1 для offhand)
+        val inventory: org.bukkit.inventory.Inventory  // ссылка на открытый GUI
+    )
 }
